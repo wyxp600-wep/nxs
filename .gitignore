@@ -1,0 +1,42 @@
+# Local scheduler state and developer handoffs
+.nexus/
+.agents/
+.worktrees/
+.project-id
+/outputs/
+/HANDOFF*.md
+/验证记录.md
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.bak-*
+# Private configuration
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+*.p12
+credentials*.json
+secrets*.json
+# Python and web tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage*
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+# Builds and local editors
+/dist/
+/build/
+/target/
+*.zip
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

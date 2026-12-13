@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- data: previews inherit this CSP. Only WorkbenchBridge._inject_editor and compare-sync are hashed. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' qrc: 'sha256-Eb75HF2mVU6RSzfuaYWY00gmXIAPo8n5JEPs+lXX7Ds=' 'sha256-+FJ3jnN2dmTsa5CPrKvHLd5rsZrnYmw6z+oCmCYc9W8='; style-src 'self'; img-src 'self' data: blob:; frame-src 'self' about: data: blob: http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
+  <title>nxs 工作台</title>
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="canvas_studio.css">
+  <script src="qrc:///qtwebchannel/qwebchannel.js" defer></script>
+  <script src="store.js" defer></script>
+  <script src="motion.js" defer></script>
+  <script src="workbench.js" defer></script>
+  <script src="canvas_studio.js" defer></script>
+</head>
+<body>
+  <canvas id="grid-fx" aria-hidden="true"></canvas>
+  <canvas id="motion-fx" aria-hidden="true"></canvas>
+  <div id="theme-wipe" aria-hidden="true"></div>
+
+  <header class="top-bar" id="top-bar">
+    <div class="brand-group">
+      <span class="brand-wordmark" id="brand-home" role="button" tabindex="0" title="回到无限画布" aria-label="nxs 回到画布">
+        <svg class="brand-logo" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="M8 22 14.2 10.5l4 6.8 5.2-8.3m-5.2 8.3 4.2 5.7" fill="none" stroke="var(--bg-surface)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="brand-name">nxs</span>
+      </span>
+      <span class="brand-divider" aria-hidden="true"></span>
+      <button class="workspace-pill mono" id="workspace" data-action="projects" title="切换项目" aria-haspopup="dialog">
+        <span id="project">工作区</span>
+        <span id="run"></span>
+        <svg class="pill-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+      </button>
+    </div>
+
+    <nav class="mode-switch" aria-label="视图切换">
+      <span class="mode-slider" id="mode-slider" aria-hidden="true"></span>
+      <button id="home-tab" aria-pressed="true" title="创作画布：围绕成品与版本">画布</button>
+      <button data-action="single" aria-pressed="false" title="工程视图：阶段执行与实时输出">任务</button>
+      <button data-action="dag" aria-pressed="false" title="工程视图：依赖关系看板">DAG</button>
+    </nav>
+
+    <div class="tools">
+      <div class="telemetry-capsule mono" aria-label="运行状态">
+        <span class="live"><i class="beacon-dot"></i>LIVE</span>
+        <svg class="signal" aria-hidden="true" viewBox="0 0 42 15"><path id="signal" d="M1 8H41"/></svg>
+        <span id="status-chip" class="status-chip" data-status="IDLE">待命</span>
+        <time id="timer" title="本次耗时">00:00</time>
+        <button class="mag-btn interrupt" id="interrupt" data-action="interrupt" title="中断当前任务 (Esc)" disabled>
+          <kbd>Esc</kbd><span>中断</span>
+        </button>
+      </div>
+      <span class="win-sep" aria-hidden="true"></span>
+      <button class="mag-btn icon" data-action="left" data-glyph="folder" title="文件与运行历史 ([)" aria-label="文件与历史"></button>
+      <button class="mag-btn icon" data-action="right" data-glyph="layers" title="产物与检查点差异 (])" aria-label="产物与差异"></button>
+      <button class="mag-btn icon" data-action="settings" data-glyph="settings" aria-haspopup="dialog" title="引擎设置" aria-label="引擎设置"></button>
+      <button class="mag-btn icon" data-action="theme" title="切换浅色 / 深色" aria-label="切换浅色或深色">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M10 4a6 6 0 0 1 0 12V4Z" fill="currentColor"/></svg>
+      </button>
+      <button class="mag-btn icon" id="background-mode" title="收起为悬浮胶囊，保留后台运行" aria-label="后台胶囊">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="6" width="14" height="8" rx="4"/><circle cx="7.5" cy="10" r="1.4" fill="currentColor"/></svg>
+      </button>
+      <button class="mag-btn bordered palette-trigger" data-action="palette" title="命令面板 (Ctrl+K)">
+        <kbd>Ctrl K</kbd>
+      </button>
+      <button id="audio-toggle" hidden aria-pressed="false" aria-label="机械音效"></button>
+      <button id="motion-tier" hidden aria-label="动效强度"></button>
+      <button data-action="export" hidden aria-label="导出报告"></button>
+      <span class="win-sep" aria-hidden="true"></span>
+      <button class="mag-btn icon window-btn" data-action="background" title="最小化" aria-label="最小化">−</button>
+      <button class="mag-btn icon window-btn" data-action="maximize" title="最大化或还原" aria-label="最大化或还原">□</button>
+      <button class="mag-btn icon window-btn window-close" data-action="close" title="隐藏到托盘" aria-label="关闭窗口">×</button>
+    </div>
+  </header>
+
+  <button id="dynamic-island" type="button" hidden aria-label="恢复工作台">
+    <i class="beacon-dot" aria-hidden="true"></i>
+    <span id="island-state">nxs</span>
+    <span id="island-time" class="mono"></span>
+  </button>
+
+  <main id="main-workspace-shell">
+    <!-- 空间研发画布（默认唯一主视图：平移缩放 + 活体成品视口 + 可拖拽版本节点） -->
+    <section id="overview" aria-label="空间研发画布">
+      <!-- 顶部简报（阅后可收起） -->
+      <div class="canvas-brief" id="canvas-brief">
+        <div class="brief-main">
+          <span class="brief-dot" aria-hidden="true"></span>
+          <span id="summary-title" class="brief-title">等待新任务</span>
+          <div id="overview-stages" class="brief-stages"></div>
+        </div>
+        <div class="brief-actions">
+          <button id="morning-inbox-btn" class="pill-action brief-inbox-btn mono" type="button" hidden title="打开晨间决策收件箱（查看新候选、性能变化、死胡同路线与待拍板项）">收件箱</button>
+          <span id="host-health-pill" class="host-health-pill mono" title="本机资源余量与现行保护项"></span>
+          <button id="dismiss-brief" class="brief-close" type="button" title="收起简报" aria-label="收起简报">×</button>
+        </div>
+      </div>
+
+      <!-- 晨间决策收件箱抽屉（按需展开） -->
+      <aside id="morning-inbox-drawer" class="morning-inbox-drawer floating-glass" hidden aria-label="晨间决策收件箱">
+        <header class="inbox-head">
+          <div class="inbox-head-left">
+            <span class="focal-badge mono">晨间简报</span>
+            <strong class="inbox-title">决策收件箱</strong>
+          </div>
+          <div class="inbox-head-actions">
+            <button id="inbox-mark-all-seen" class="pill-action" type="button" title="将全部未阅候选标为已阅">全部已阅</button>
+            <button id="inbox-refresh" class="studio-icon-btn" type="button" title="刷新收件箱">↻</button>
+            <button id="inbox-close" class="brief-close" type="button" aria-label="关闭收件箱">×</button>
+          </div>
+        </header>
+        <div id="morning-inbox-body" class="inbox-body thin-scroll"></div>
+      </aside>
+
+      <!-- 无限画布视口与变换世界层 -->
+      <div id="spatial-viewport" class="spatial-viewport">
+        <div id="lasso-box" class="lasso-box" hidden aria-hidden="true"></div>
+        <div id="spatial-world" class="spatial-world">
+          <svg id="spatial-edges" class="spatial-edges" aria-hidden="true"></svg>
+          <div id="spatial-nodes" class="spatial-nodes" aria-label="版本节点"></div>
+          <div id="spatial-cards" class="spatial-cards" aria-label="画布便签与参考卡片"></div>
+
+          <!-- 活体可操作成品视口卡 -->
+          <section id="live-frame" class="live-frame" aria-label="活体成品视口">
+            <header class="focal-bar" id="live-frame-head" title="双击进入全屏体验">
+              <div class="focal-bar-left">
+                <span id="edition" class="focal-badge mono">正在读取项目…</span>
+                <h2 id="product-name"></h2>
+              </div>
+              <div class="focal-tools" role="group" aria-label="项目上下文">
+                <button class="pill-action" data-studio="blueprint" title="产品蓝图">蓝图</button>
+                <button class="pill-action" data-studio="canvas" title="完整版本画布">画布</button>
+                <button class="pill-action" data-studio="decisions" title="体验与偏好">偏好</button>
+                <button class="pill-action" data-studio="budget" title="授权与预算">授权</button>
+                <button class="pill-action" data-studio="import" title="导入现有网页">导入</button>
+                <span class="bar-sep" aria-hidden="true"></span>
+                <button class="pill-action" id="toggle-record" type="button" aria-pressed="false" title="边用边录：记录你在成品里的真实操作与体验意见，整理后一键发给 AI">录制 ●</button>
+                <button class="pill-action" id="toggle-feedback-queue" type="button" aria-pressed="false" title="打开待发送反馈清单">反馈 <span id="feedback-count" class="mono">0</span></button>
+                <button class="pill-action" id="toggle-edit-mode" type="button" aria-pressed="false" title="开启后可直接点击修改画布成品内的任意文字、颜色、尺寸或删除元素（同时自动软避让）">编辑 ✎</button>
+                <button class="pill-action" id="toggle-fullscreen" type="button" title="双击标题栏或点击切换全屏 (Esc 退出)">全屏 ⤢</button>
+                <button id="primary-product" class="pill-primary" disabled>制作新成品</button>
+                <button id="close-live-frame" class="brief-close" type="button" title="从画布收起成品视口（可在左侧「成品视口」随时重新打开）" aria-label="收起成品视口">×</button>
+              </div>
+            </header>
+
+            <div class="live-frame-body">
+              <iframe id="live-viewport" class="live-viewport" sandbox="allow-scripts allow-forms" title="可操作成品视口" hidden></iframe>
+              <div id="empty-focal" class="focal-body">
+                <p id="focal-hint" class="focal-hint">在下方写下你的想法，或先点「制作新成品 / 导入」起手</p>
+                <div class="focal-cta">
+                  <button class="cta-secondary" data-action="candidates">打开工作室</button>
+                </div>
+              </div>
+              <div id="live-frame-resize" class="live-frame-resize" title="拖动调整画布成品视口尺寸" aria-hidden="true"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 画布元素实时属性编辑器（点击成品内任意元素弹出） -->
+      <aside id="element-inspector" class="element-inspector floating-glass" hidden aria-label="画布元素属性编辑">
+        <header class="el-insp-head">
+          <span id="el-insp-tag" class="focal-badge mono">&lt;div&gt;</span>
+          <span class="el-insp-title">元素属性修改</span>
+          <span id="el-avoid-badge" class="avoid-badge mono" title="AI 后台将自动软避让当前手动编辑区域">避让中</span>
+          <button id="el-insp-close" class="brief-close" type="button" aria-label="关闭属性面板">×</button>
+        </header>
+        <div class="el-insp-body">
+          <label class="el-field">
+            <span>文本内容</span>
+            <input id="el-text" type="text" placeholder="输入新文本…">
+          </label>
+          <div class="el-row">
+            <label class="el-field">
+              <span>文字颜色</span>
+              <input id="el-color" type="color" value="#14151a">
+            </label>
+            <label class="el-field">
+              <span>背景颜色</span>
+              <input id="el-bg" type="color" value="#ffffff">
+            </label>
+          </div>
+          <div class="el-row">
+            <label class="el-field">
+              <span>字号 (px)</span>
+              <input id="el-size" type="number" min="10" max="72" step="1">
+            </label>
+            <label class="el-field">
+              <span>圆角 (px)</span>
+              <input id="el-radius" type="number" min="0" max="60" step="1">
+            </label>
+          </div>
+          <label class="el-field">
+            <span>内边距 (px)</span>
+            <input id="el-padding" type="text" placeholder="例如 8px" pattern="([0-9]|[1-5][0-9]|60)px" title="请输入 0px 至 60px 的单个值">
+          </label>
+          <div class="source-actions">
+            <button id="el-preview" class="pill-action" type="button" disabled>预览源码变更</button>
+            <button id="el-apply" class="pill-primary" type="button" disabled>另存为新版</button>
+            <button id="el-apply-workspace" class="pill-action" type="button" disabled title="先创建回滚检查点，将变更安全写回工作区源码并派生不可变新版">写回源码</button>
+          </div>
+          <section id="el-source" hidden aria-label="源码变更预览">
+            <div id="el-source-status" role="status"></div>
+            <pre id="el-diff" class="mono thin-scroll" tabindex="0" aria-label="Unified Diff" hidden></pre>
+          </section>
+        </div>
+        <footer class="el-insp-actions">
+          <button id="el-dup" class="pill-action" type="button" title="复制当前元素">复制</button>
+          <button id="el-del" class="pill-action el-danger" type="button" title="删除当前元素">删除</button>
+          <button id="el-ai" class="pill-primary" type="button" title="带上该元素上下文发给 AI 精修">AI 精修</button>
+        </footer>
+      </aside>
+
+      <!-- 边用边录 & 待发送反馈清单（第 8 问） -->
+      <aside id="feedback-queue-panel" class="feedback-panel floating-glass" hidden aria-label="体验录制与待发送反馈">
+        <header class="el-insp-head">
+          <span id="rec-status-dot" class="rec-dot" aria-hidden="true"></span>
+          <span class="el-insp-title">待发送反馈清单</span>
+          <button id="fb-panel-close" class="brief-close" type="button" aria-label="关闭反馈面板">×</button>
+        </header>
+        <div class="fb-quick-add">
+          <input id="fb-note-input" type="text" placeholder="记录当前体验问题或修改想法，回车加入清单…">
+          <button id="fb-note-add" class="pill-action" type="button">加入</button>
+        </div>
+        <div id="fb-list" class="fb-list thin-scroll"></div>
+        <div id="rec-test-status" class="mono" role="status" hidden></div>
+        <footer class="el-insp-actions">
+          <button id="fb-clear" class="pill-action" type="button">清空</button>
+          <button id="fb-gen-test" class="pill-action" type="button" title="将当前录制的点击/输入事件编译为 Playwright 离线验收计划">生成验收计划</button>
+          <button id="fb-run-test" class="pill-action" type="button" title="立即使用离线浏览器回放验收当前录制操作流">试跑验收</button>
+          <button id="fb-send-all" class="pill-primary" type="button">打包发给 AI</button>
+        </footer>
+      </aside>
+
+      <!-- 多选版本融合悬浮条 -->
+      <div id="selection-bar" class="selection-bar floating-glass" hidden>
+        <span id="selection-count" class="mono">已选 0 个版本</span>
+        <button id="blend-selected" class="pill-primary" type="button">融合所选分支</button>
+        <button id="clear-selection" class="pill-action" type="button">取消</button>
+      </div>
+
+      <!-- 左下角画布缩放、套索框选与卡片工具悬浮控制 -->
+      <div class="canvas-controls floating-glass" role="group" aria-label="画布视图控制">
+        <button id="canvas-zoom-out" type="button" title="缩小画布" aria-label="缩小画布">−</button>
+        <button id="canvas-zoom-reset" type="button" class="mono" title="重置为 100%">100%</button>
+        <button id="canvas-zoom-in" type="button" title="放大画布" aria-label="放大画布">＋</button>
+        <span class="bar-sep" aria-hidden="true"></span>
+        <button id="canvas-lasso" type="button" aria-pressed="false" title="框选套索：拖动框选多个版本与卡片进行融合（也可按住 Shift 直接拖框）">框选</button>
+        <button id="canvas-add-note" type="button" title="在画布添加一张可拖拽、可编辑的便签卡片">＋ 便签</button>
+        <button id="canvas-add-ref" type="button" title="在画布添加一张参考图卡片">＋ 参考图</button>
+        <span class="bar-sep" aria-hidden="true"></span>
+        <button id="canvas-focus" type="button" title="聚焦当前成品">聚焦</button>
+        <button id="canvas-restore-nodes" type="button" hidden title="恢复画布上已隐藏的版本节点">恢复版本</button>
+      </div>
+    </section>
+
+    <!-- 工程视图：单任务 -->
+    <div class="run-heading">
+      <div class="run-heading-main">
+        <button id="run-back-canvas" class="pill-action" type="button" title="返回无限画布">← 返回画布</button>
+        <h1 id="task-heading">任务执行</h1>
+        <span id="run-title"></span>
+      </div>
+      <span id="mode-label" class="mono" hidden></span>
+    </div>
+
+    <div id="stages" aria-label="任务阶段">
+      <aside id="stage-selector" class="thin-scroll">
+        <header>
+          <strong>执行阶段</strong>
+          <button id="follow-stage" aria-pressed="true" title="自动跟随当前执行中的阶段">自动跟随</button>
+        </header>
+        <div id="stage-links" aria-label="聚焦阶段"></div>
+      </aside>
+    </div>
+
+    <!-- 工程视图：DAG 看板 -->
+    <section id="dag" class="floating-glass" aria-label="DAG 看板" hidden>
+      <header class="dag-toolbar">
+        <div class="dag-toolbar-left">
+          <button id="dag-back-canvas" class="pill-action" type="button" title="返回无限画布">← 返回画布</button>
+          <h2>依赖关系</h2>
+          <span id="dag-count" class="mono"></span>
+          <span id="dag-progress" class="dag-progress mono" hidden></span>
+        </div>
+        <div class="dag-toolbar-right">
+          <div class="zoom-controls" role="group" aria-label="画布缩放">
+            <button id="less" aria-label="缩小" title="缩小">−</button>
+            <button id="reset-scale" title="恢复 100%">100%</button>
+            <button id="more" aria-label="放大" title="放大">＋</button>
+          </div>
+          <select id="dag-history" aria-label="查看任务批次" hidden></select>
+        </div>
+      </header>
+      <div id="dag-scroll" class="thin-scroll"><div id="dag-graph"></div></div>
+      <div id="dag-empty" class="empty">
+        <svg viewBox="0 0 270 122" aria-hidden="true">
+          <path d="M60 61C98 61 70 25 108 25H151C190 25 170 61 208 61M60 61C98 61 70 97 108 97H151C190 97 170 61 208 61"/>
+          <rect x="8" y="42" width="52" height="38" rx="9"/><rect x="106" y="6" width="58" height="38" rx="9"/>
+          <rect x="106" y="78" width="58" height="38" rx="9"/><rect x="208" y="42" width="52" height="38" rx="9"/>
+        </svg>
+        <span id="dag-message" class="empty-title"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- 悬浮底部指令坞 -->
+  <section id="dock" aria-label="时间河与指令输入">
+    <div id="pin-tooltip" class="mono" hidden aria-hidden="true"></div>
+    <div id="queue" hidden aria-label="待执行队列"></div>
+    <div class="floating-glass dock-glass">
+      <div class="timeline">
+        <div class="timeline-head mono">
+          <span>运行进度</span>
+          <div class="timeline-meta">
+            <span id="timeline-label">时间河</span>
+            <button class="mag-btn" id="timeline-live" data-action="live" hidden>回到运行</button>
+          </div>
+        </div>
+        <div class="timeline-ticks" id="timeline-ticks">
+          <div class="river-track"></div>
+          <div class="river-bar" id="river-bar"></div>
+          <div class="pins" id="pins"></div>
+        </div>
+      </div>
+      <form id="task-form">
+        <span class="prompt mono" aria-hidden="true">›</span>
+        <select id="dag-mode" aria-label="DAG 协作方式" hidden></select>
+        <textarea id="task-input" rows="1" aria-label="任务指令" placeholder="输入想法（如「我想做一个番茄钟工具」）开启需求捏脸追问，或直接描述修改方向，回车发送" spellcheck="false" disabled></textarea>
+        <button class="mag-btn bordered send" id="send" type="submit" disabled>
+          <span class="send-spinner" aria-hidden="true"></span>
+          <kbd>↵</kbd>
+          <span id="send-label">发送</span>
+        </button>
+      </form>
+    </div>
+    <div class="dock-status mono" id="dock-status" role="status" aria-live="polite"></div>
+  </section>
+
+  <div id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- 抽屉与命令面板（按需浮出） -->
+  <dialog id="dag-detail" class="floating-glass drawer-dialog" aria-labelledby="dag-detail-title">
+    <header class="inspect-header">
+      <div class="drawer-title-group">
+        <h2 id="dag-detail-title"></h2>
+        <div id="dag-detail-status"></div>
+      </div>
+      <button class="mag-btn bordered icon" id="close-dag-detail" aria-label="关闭任务详情">×</button>
+    </header>
+    <div id="dag-detail-body" class="thin-scroll"></div>
+    <footer>
+      <div id="dag-retry-box" class="dag-retry-box" hidden>
+        <input id="dag-retry-hint" type="text" placeholder="可选：补充纠偏提示后仅重跑此卡及下游…" maxlength="400" autocomplete="off">
+        <button type="button" class="mag-btn bordered primary-btn" id="dag-retry-btn">单卡重跑</button>
+      </div>
+      <button type="button" class="mag-btn bordered primary-btn" id="dag-run-log" hidden>查看运行日志</button>
+    </footer>
+  </dialog>
+
+  <dialog id="bundle-manifest" class="floating-glass drawer-dialog" aria-labelledby="bundle-title">
+    <header class="inspect-header">
+      <div class="drawer-title-group">
+        <h2 id="bundle-title">资源清单</h2>
+        <div id="bundle-count" role="status"></div>
+      </div>
+      <button class="mag-btn bordered icon" id="bundle-close" aria-label="关闭清单" type="button">×</button>
+    </header>
+    <div class="thin-scroll" tabindex="0">
+      <table><thead><tr><th>相对路径</th><th>大小</th><th>MIME</th></tr></thead>
+        <tbody id="bundle-files" class="mono"></tbody></table>
+    </div>
+  </dialog>
+
+  <dialog id="race-scorecard" class="floating-glass drawer-dialog" aria-labelledby="race-score-title">
+    <header class="inspect-header">
+      <div class="drawer-title-group">
+        <h2 id="race-score-title">赛马对比评分卡</h2>
+        <div id="race-score-summary" role="status"></div>
+      </div>
+      <button class="mag-btn bordered icon" id="race-score-close" aria-label="关闭评分卡" type="button">×</button>
+    </header>
+    <div id="race-score-body" class="thin-scroll" tabindex="0"></div>
+  </dialog>
+
+  <dialog id="inspector" class="floating-glass drawer-dialog" aria-labelledby="inspect-title">
+    <div class="inspect-header">
+      <div class="drawer-title-group">
+        <h2 id="inspect-title"></h2>
+        <div id="inspect-run" class="mono"></div>
+      </div>
+      <div class="inspect-controls">
+        <button class="mag-btn bordered" id="copy">复制内容</button>
+        <button class="mag-btn bordered icon" id="close-inspector" aria-label="关闭检查器">×</button>
+      </div>
+    </div>
+    <div class="inspect-tabs" role="group" aria-label="检查器视图">
+      <button class="mag-btn bordered" data-tab="log" aria-pressed="true">阶段日志</button>
+      <button class="mag-btn bordered" data-tab="artifact" aria-pressed="false">产物</button>
+      <button class="mag-btn bordered" data-tab="diff" aria-pressed="false">运行差异</button>
+    </div>
+    <pre id="inspect-body" class="thin-scroll mono" tabindex="0"></pre>
+  </dialog>
+
+  <dialog id="command-dialog" class="floating-glass" aria-label="命令面板">
+    <div class="command-search">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="m14 14 3.5 3.5"/></svg>
+      <input id="command-input" type="search" placeholder="输入命令或项目名…" aria-label="搜索命令" autocomplete="off">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="thin-scroll" id="command-scroll">
+      <div id="command-list">
+        <div id="command-highlight" hidden></div>
+        <div id="command-rows"></div>
+      </div>
+      <div id="command-empty" hidden>未找到匹配的命令或项目</div>
+    </div>
+    <footer class="command-footer mono">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+      <span><kbd>↵</kbd> 执行</span>
+      <span id="command-count"></span>
+    </footer>
+  </dialog>
+
+  <dialog id="engine-settings" class="floating-glass drawer-dialog thin-scroll" aria-labelledby="engine-settings-title">
+    <header class="engine-settings-header">
+      <div class="drawer-title-group">
+        <h2 id="engine-settings-title">引擎分配</h2>
+        <span class="drawer-subtitle">按阶段选择执行模型，点选即生效</span>
+      </div>
+      <button class="mag-btn bordered icon" id="close-engine-settings" aria-label="关闭设置" autofocus>×</button>
+    </header>
+    <label class="engine-safety-row" id="uncontained-worker-row">
+      <div class="engine-safety-copy">
+        <strong>允许非沙箱执行者</strong>
+        <span>解锁 Claude / Gemini / AGY / Pi 直接写入项目（非 Codex 沙箱，建议保持 Git 备份）</span>
+      </div>
+      <input id="allow-uncontained-toggle" type="checkbox">
+    </label>
+    <div id="engine-routes"></div>
+    <footer class="engine-settings-footer">
+      <span id="engine-settings-feedback" role="status" aria-live="polite">点选即保存</span>
+      <span id="engine-settings-running" hidden>已启动的阶段继续使用原引擎</span>
+    </footer>
+  </dialog>
+
+  <template id="stage-template">
+    <section class="stage-card">
+      <header class="card-header">
+        <div class="card-title">
+          <span class="stage-index mono"></span>
+          <h2 class="stage-name"></h2>
+          <span class="baton-badge" hidden>接力中</span>
+          <span class="stage-status mono">
+            <i class="radar-dot" hidden></i>
+            <svg class="status-check" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M3 8.5 6.5 12 13 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span></span>
+          </span>
+        </div>
+        <div class="card-meta mono">
+          <span class="stage-model"></span>
+          <span class="stage-next" hidden></span>
+          <span class="stage-meta"></span>
+        </div>
+      </header>
+      <div class="stage-body thin-scroll" tabindex="0">
+        <div class="stage-empty">
+          <span class="output-icon" aria-hidden="true">›_</span>
+          <svg class="wait-wave" viewBox="0 0 300 70" aria-hidden="true">
+            <path class="wave-axis" d="M0 35H300"/>
+            <path class="wave-main"/>
+            <path class="wave-harmonic"/>
+            <path class="wave-faint"/>
+            <circle r="2"/><circle r="2"/><circle r="2"/><circle r="2"/>
+          </svg>
+          <span></span>
+        </div>
+        <pre class="stage-stream mono" hidden></pre>
+        <span class="typing-caret" hidden aria-hidden="true"></span>
+      </div>
+      <div class="retry-banner mono" hidden>
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="14"/>
+          <circle class="retry-arc" cx="18" cy="18" r="14" pathLength="100"/>
+        </svg>
+        <span></span>
+      </div>
+      <div class="card-footer">
+        <span class="artifact mono"></span>
+        <div class="card-footer-actions">
+          <button class="mag-btn bordered scroll-bottom" type="button" hidden title="滚动到最新输出">回到底部 ↓</button>
+          <button class="mag-btn bordered inspect-stage" type="button">查看阶段详情</button>
+        </div>
+      </div>
+    </section>
+  </template>
+</body>
+</html>

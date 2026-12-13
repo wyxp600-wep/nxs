@@ -1,0 +1,2 @@
+-r scripts/windows-runtime-requirements.txt
+pytest==7.4.4

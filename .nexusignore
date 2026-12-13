@@ -1,0 +1,2 @@
+# 打包产物与便携运行环境（含多份历史 release 与 Playwright 运行时），不纳入代码改动基线扫描
+outputs/

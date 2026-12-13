@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>批量改名预览器</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ef;color:#24332e;font:15px/1.6 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:clamp(20px,5vw,52px)}h1{font-size:clamp(24px,5vw,40px);letter-spacing:-.04em;margin:0 0 20px}
+label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-weight:600}input,textarea,button{font:inherit;color:inherit}
+input,textarea{min-width:0;width:100%;padding:8px 12px;border:1px solid #bac1b9;border-radius:8px;background:#fff}textarea{resize:vertical}
+.row{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0 20px}.row label{flex:1;min-width:100px}
+button{padding:8px 16px;border:1px solid #315b4a;border-radius:8px;background:#315b4a;color:white;cursor:pointer}button:hover{background:#244936}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #a88032;outline-offset:2px}table{table-layout:fixed;border-collapse:collapse;width:100%;background:#fff;text-align:left}td,th{padding:8px 12px;border-bottom:1px solid #dfe2db;overflow-wrap:anywhere}th{font-size:.85em;color:#4f6256}output{display:block;margin:8px 0}.warn{color:#97351e}
+</style></head>
+<body><main><h1>批量改名预览器</h1><label>从文件导入名称<input id="files" type="file" multiple></label><label>原文件名，每行一个<textarea id="names" rows="4">旅行 01.jpg
+旅行 02.png
+封面.jpg</textarea></label>
+<div class="row"><label>前缀<input id="prefix" value="相册-"></label><label>起始编号<input id="start" type="number" value="1" min="0" max="999999"></label>
+<button id="apply">应用到列表</button><button id="undo" disabled>撤销</button></div>
+<output id="note" aria-live="polite"></output><table><thead><tr><th>当前名称</th><th>预览名称</th></tr></thead><tbody id="rows"></tbody></table></main>
+<script>
+const el=id=>document.getElementById(id), stack=[];
+let pending=0;
+function schedulePreview(){
+ if(!pending)pending=requestAnimationFrame(preview);
+}
+function preview(){
+ if(pending)cancelAnimationFrame(pending);
+ pending=0;
+ const names=el('names').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean), prefix=el('prefix').value;
+ const start=el('start').valueAsNumber;
+ const next=names.map((name,i)=>{const dot=name.lastIndexOf('.');return prefix+String(start+i).padStart(2,'0')+(dot>0?name.slice(dot):'')});
+ let error='';
+ if(!names.length)error='请输入至少一个文件名';
+ else if(!Number.isInteger(start)||start<0||start>999999)error='起始编号须为 0 至 999999 的整数';
+ else if(/[<>:"/\\|?*\x00-\x1f]/.test(prefix))error='前缀含有文件名禁用字符';
+ else if(new Set(names.map(s=>s.toLowerCase())).size!==names.length)error='原列表中存在重名，请先修改';
+ const fragment=document.createDocumentFragment();
+ names.forEach((name,i)=>{const tr=document.createElement('tr');for(const s of [name,error?'—':next[i]]){const td=document.createElement('td');td.textContent=s;tr.append(td)}fragment.append(tr)});
+ el('rows').replaceChildren(fragment);el('note').textContent=error||('共 '+names.length+' 项');el('note').className=error?'warn':'';
+ el('apply').disabled=Boolean(error)||names.every((name,i)=>name===next[i]);el('undo').disabled=!stack.length;return next;
+}
+for(const id of ['names','prefix','start'])el(id).addEventListener('input',schedulePreview);
+el('files').onchange=()=>{const files=Array.from(el('files').files);if(!files.length)return;stack.push(el('names').value);el('names').value=files.map(file=>file.name).join('\n');el('files').value='';preview()};
+el('apply').onclick=()=>{const next=preview();if(el('apply').disabled)return;stack.push(el('names').value);el('names').value=next.join('\n');preview()};
+el('undo').onclick=()=>{if(stack.length)el('names').value=stack.pop();preview()};preview();
+</script></body></html>

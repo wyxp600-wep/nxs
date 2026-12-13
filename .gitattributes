@@ -1,0 +1,5 @@
+/.project-id export-ignore
+/验证记录.md export-ignore
+/HANDOFF*.md export-ignore
+*.ttf binary
+*.png binary
