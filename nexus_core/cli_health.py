@@ -245,6 +245,18 @@ def cooldown_remaining(
     return max(0.0, until - ts)
 
 
+def is_in_cooldown(
+    cli: str,
+    slot: str,
+    *,
+    now: float | None = None,
+    path: Path | str | None = None,
+) -> tuple[bool, int]:
+    """Return (is_cooled, remaining_seconds) for a CLI and slot."""
+    rem = cooldown_remaining(cli, slot, now=now, path=path)
+    return rem > 0.0, int(round(rem))
+
+
 def success_score(
     cli: str,
     slot: str,

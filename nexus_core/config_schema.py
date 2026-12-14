@@ -33,6 +33,9 @@ DEFAULT_ENGINES: dict[str, str] = {
     "worker": "codex",
 }
 
+ROUTING_POLICIES: tuple[str, ...] = ("fixed", "balanced", "economy")
+DEFAULT_ROUTING_POLICY = "balanced"
+
 
 def config_path(project_root: str | Path) -> Path:
     return Path(project_root) / ".nexus" / "config.json"
@@ -49,6 +52,7 @@ def defaults(project_root: str | Path) -> dict[str, Any]:
         "guardRules": dict(DEFAULT_GUARD_RULES),
         "shadowWatchEnabled": True,
         "engines": dict(DEFAULT_ENGINES),
+        "routingPolicy": DEFAULT_ROUTING_POLICY,
     }
 
 
@@ -116,3 +120,18 @@ def guard_rules(project_root: str | Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         return dict(DEFAULT_GUARD_RULES)
     return {**DEFAULT_GUARD_RULES, **value}
+
+
+def routing_policy(project_root: str | Path) -> str:
+    value = str(load(project_root).get("routingPolicy") or DEFAULT_ROUTING_POLICY).strip().lower()
+    return value if value in ROUTING_POLICIES else DEFAULT_ROUTING_POLICY
+
+
+def set_routing_policy(project_root: str | Path, policy: str) -> str:
+    clean = str(policy or "").strip().lower()
+    if clean not in ROUTING_POLICIES:
+        raise ValueError(f"无效的路由策略：{policy}")
+    cfg = load(project_root)
+    cfg["routingPolicy"] = clean
+    save(project_root, cfg)
+    return clean

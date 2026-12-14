@@ -52,8 +52,16 @@ def save_race_patch(
     return PATCH_FILENAME, len(patch_bytes), changed
 
 
-def _score_candidate(root: Path, entry: dict[str, Any], race_dir: Path) -> dict[str, Any]:
+def _score_candidate(
+    root: Path,
+    entry: dict[str, Any],
+    race_dir: Path,
+    *,
+    run_recordings: bool = True,
+    max_recorded_plans: int = 3,
+) -> dict[str, Any]:
     """Compute a deterministic 0-100 quality scorecard for a single race branch."""
+    from nexus_core import record_to_test
     from nexus_core.deliveries import audit_release_hygiene
     from nexus_core.product import Product
 
@@ -75,6 +83,13 @@ def _score_candidate(root: Path, entry: dict[str, Any], race_dir: Path) -> dict[
         "hasPatch": has_patch,
         "patchBytes": patch_path.stat().st_size if has_patch and patch_path else 0,
         "gatesPassed": 0,
+        "recordedRegression": {
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "passRate": None,
+            "results": [],
+        },
     }
     goal = ""
     score = 0
@@ -122,6 +137,26 @@ def _score_candidate(root: Path, entry: dict[str, Any], race_dir: Path) -> dict[
             if passed:
                 score += min(10, passed * 5)
                 notes.append(f"已通过 {passed} 项门禁验证")
+
+            if run_recordings and record_to_test.list_recorded_plans(root, limit=max_recorded_plans):
+                reg = record_to_test.run_recorded_regression(root, build_id, max_plans=max_recorded_plans)
+                metrics["recordedRegression"] = {
+                    "total": reg["total"],
+                    "passed": reg["passed"],
+                    "failed": reg["failed"],
+                    "passRate": reg["passRate"],
+                    "results": reg["results"],
+                }
+                if reg["total"] > 0:
+                    if reg["passed"] == reg["total"]:
+                        score += 20
+                        notes.append(f"录制回归全通过（{reg['passed']}/{reg['total']}）")
+                    elif reg["passed"] > 0:
+                        score += int(round(12 * float(reg["passRate"] or 0.0)))
+                        notes.append(f"录制回归部分通过（{reg['passed']}/{reg['total']}）")
+                    else:
+                        score -= 20
+                        notes.append(f"录制回归未通过（0/{reg['total']}）")
         except Exception as exc:
             notes.append(f"产物读取异常：{exc}")
     else:
@@ -148,7 +183,13 @@ def _score_candidate(root: Path, entry: dict[str, Any], race_dir: Path) -> dict[
     }
 
 
-def evaluate_race_round(repo_root: Path | str, workflow_dir: Path | str) -> dict[str, Any]:
+def evaluate_race_round(
+    repo_root: Path | str,
+    workflow_dir: Path | str,
+    *,
+    run_recordings: bool = True,
+    max_recorded_plans: int = 3,
+) -> dict[str, Any]:
     """Evaluate all race branches under workflow_dir/dag/*/race-result.json and persist race-scorecard.json."""
     root = Path(repo_root).resolve()
     wf_dir = Path(workflow_dir).resolve()
@@ -161,13 +202,20 @@ def evaluate_race_round(repo_root: Path | str, workflow_dir: Path | str) -> dict
                 raw = json.loads(result_file.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
                     continue
-                entries.append(_score_candidate(root, raw, result_file.parent))
+                entries.append(_score_candidate(
+                    root,
+                    raw,
+                    result_file.parent,
+                    run_recordings=run_recordings,
+                    max_recorded_plans=max_recorded_plans,
+                ))
             except (OSError, ValueError):
                 continue
 
     entries.sort(
         key=lambda item: (
             -int(item["score"]),
+            -int((item["metrics"].get("recordedRegression") or {}).get("passed") or 0),
             -int(bool(item["hasPatch"])),
             -int(item["metrics"]["hygieneClean"]),
             item["cardId"],
@@ -214,12 +262,26 @@ def find_race_entry_by_build(repo_root: Path | str, build_id: str) -> dict[str, 
     return None
 
 
-def load_or_evaluate_scorecard(repo_root: Path | str, build_id: str) -> dict[str, Any]:
+def load_or_evaluate_scorecard(
+    repo_root: Path | str,
+    build_id: str,
+    *,
+    refresh: bool = False,
+) -> dict[str, Any]:
     """Return the comparative scorecard for the race round containing build_id."""
     found = find_race_entry_by_build(repo_root, build_id)
     if found is None:
         return {"ok": False, "error": "该版本不属于任何赛马轮次"}
-    card = evaluate_race_round(repo_root, found["workflow_dir"])
+    wf_dir: Path = found["workflow_dir"]
+    cached_file = wf_dir / SCORECARD_FILENAME
+    if not refresh and cached_file.is_file():
+        try:
+            cached = json.loads(cached_file.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("entries"), list):
+                return {"ok": True, **cached}
+        except (OSError, ValueError):
+            pass
+    card = evaluate_race_round(repo_root, wf_dir)
     return {"ok": True, **card}
 
 
@@ -268,7 +330,21 @@ def merge_race_winner(
     data["merged_at"] = merged_at
     data["merge_checkpoint"] = merged["checkpoint"]
     _atomic_write_json(found["result_file"], data)
-    evaluate_race_round(root, workflow_dir)
+    cached_file = workflow_dir / SCORECARD_FILENAME
+    updated_cache = False
+    if cached_file.is_file():
+        try:
+            cached = json.loads(cached_file.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("entries"), list):
+                for item in cached["entries"]:
+                    if isinstance(item, dict) and item.get("buildId") == build_id:
+                        item["mergedAt"] = merged_at
+                _atomic_write_json(cached_file, cached)
+                updated_cache = True
+        except (OSError, ValueError):
+            pass
+    if not updated_cache:
+        evaluate_race_round(root, workflow_dir, run_recordings=False)
 
     try:
         Product(root).add_note(build_id, "keep", "赛马择优一键合入主工作区")

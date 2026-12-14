@@ -808,6 +808,16 @@ kbd {
 .race-entry-score { font-weight: 700; font-size: 13px; color: var(--success); }
 .race-entry-notes { margin: 0; font-size: 12px; color: var(--ink-secondary); }
 .race-entry-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#taste-memory { width: min(640px, 94vw); }
+#taste-summary { font-size: 11.5px; color: var(--ink-tertiary); }
+#taste-body { flex: 1; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.taste-card { padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); display: flex; flex-direction: column; gap: 8px; }
+.taste-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.taste-badge { padding: 2px 8px; border-radius: var(--radius-pill); font-size: 11px; background: var(--fill-subtle); color: var(--ink-secondary); }
+.taste-badge[data-status="approved"] { background: var(--success-soft); color: var(--success); }
+.taste-rule { margin: 0; font-size: 12.5px; color: var(--ink-primary); }
+.taste-meta { margin: 0; font-size: 11.5px; color: var(--ink-tertiary); }
+.taste-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .build-extras button:enabled:hover { text-decoration: underline; cursor: pointer; }
 #bundle-count { font-size: 12px; color: var(--ink-secondary); overflow-wrap: anywhere; }
 #bundle-manifest .thin-scroll { overflow: auto; padding: 0 16px 16px; }
@@ -1553,6 +1563,20 @@ dialog::backdrop { background: var(--bg-backdrop); backdrop-filter: blur(3px); }
 .engine-choice::after { content: ''; width: 5px; height: 8px; visibility: hidden; transform: rotate(45deg) translateY(-1px); border: solid currentColor; border-width: 0 1.6px 1.6px 0; }
 .engine-choice[aria-pressed="true"]::after { visibility: visible; }
 .engine-route-note { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-tertiary); }
+.engine-radar-panel { padding: 14px 20px 18px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 12px; }
+.engine-radar-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.engine-radar-head h3 { margin: 0; font-size: 13.5px; font-weight: 640; }
+.routing-policy-group { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.policy-choice { min-height: 28px; padding: 3px 9px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--bg-surface-2); font-size: 11.5px; color: var(--ink-secondary); }
+.policy-choice[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.engine-radar-body { display: flex; flex-direction: column; gap: 8px; }
+.radar-engine-row { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface-2); display: flex; flex-direction: column; gap: 6px; }
+.radar-engine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.radar-engine-top strong { text-transform: uppercase; letter-spacing: 0.03em; }
+.radar-health { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--success-soft); color: var(--success); }
+.radar-health.is-cooled { background: var(--warning-soft); color: var(--warning); }
+.radar-domains { display: flex; flex-wrap: wrap; gap: 6px; }
+.radar-domain-pill { font-size: 11px; padding: 2px 7px; border-radius: var(--radius-sm); background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--ink-secondary); }
 .engine-settings-footer { border-top: 1px solid var(--border-subtle); background: var(--bg-surface-2); flex-wrap: wrap; font-size: 12px; color: var(--ink-tertiary); }
 #engine-settings-feedback[data-status="saved"] { color: var(--success); font-weight: 600; }
 #engine-settings-feedback[data-status="error"] { color: var(--danger); font-weight: 600; }

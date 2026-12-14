@@ -433,11 +433,52 @@ def run_dag_cards(host: Any, args, slots, cwd: Path, cards, *, resume_done: bool
             card_args._dag_assistant = True
             goal = f"以助理身份完成主指挥分派的低风险小任务。\n{goal}"
         card_slots = {role: list(names) for role, names in slots.items()}
+        target_slot = "assistant" if card.kind == "assistant" else "worker"
+        chosen_engine = ""
+        chosen_domain = "quick_fix"
         if getattr(card, "engine", "") and card.engine in host.PROFILES:
-            target_slot = "assistant" if card.kind == "assistant" else "worker"
+            chosen_engine = card.engine
             card_slots[target_slot] = [card.engine]
+        else:
+            try:
+                from nexus_core import engine_radar
+                primary_eng = (card_slots.get(target_slot) or [host.DEFAULT_SLOTS[target_slot]])[0]
+                rec = engine_radar.recommend_engine(
+                    cwd,
+                    target_slot,
+                    goal=goal,
+                    kind=card.kind,
+                    write_scope=getattr(card, "write_scope", ()),
+                    role_id=getattr(card, "role_id", ""),
+                    primary=primary_eng,
+                    allow_uncontained_worker=bool(getattr(args, "allow_uncontained_worker", False)),
+                )
+                chosen_domain = rec["domain"]
+                if rec.get("engine") in host.PROFILES:
+                    chosen_engine = rec["engine"]
+                    card_slots[target_slot] = [chosen_engine]
+                if rec.get("effort") and not getattr(card_args, "fast", False):
+                    card_args.effort = rec["effort"]
+            except Exception:
+                chosen_engine = (card_slots.get(target_slot) or [host.DEFAULT_SLOTS[target_slot]])[0]
         before = host.latest_run_dir(cwd)
+        started_work = time.monotonic()
         rc = host._execute(card_args, card_slots, cwd, f"/task {goal}")
+        elapsed_work = time.monotonic() - started_work
+        try:
+            from nexus_core import engine_radar
+            engine_radar.record_outcome(
+                cwd,
+                engine=chosen_engine or (card_slots.get(target_slot) or ["codex"])[0],
+                slot=target_slot,
+                domain=chosen_domain,
+                ok=(rc == 0),
+                first_pass=(rc == 0),
+                elapsed_sec=elapsed_work,
+                run_id=card.run_id or card.workflow_id or "",
+            )
+        except Exception:
+            pass
         latest = host.latest_run_dir(cwd)
         if latest is not None and latest != before:
             card.run_id = latest.name
@@ -505,6 +546,12 @@ def run_dag_cards(host: Any, args, slots, cwd: Path, cards, *, resume_done: bool
                         goal += f"\n测试建议（经现有验收流程确认）：{card.test_commands}"
                     if handoff:
                         goal += "\n上游产物：\n" + json.dumps(handoff, ensure_ascii=False)
+                    from nexus_core import taste_memory
+                    mem_ctx = taste_memory.build_prompt_context(
+                        cwd, f"{card.title}\n{goal}", role="worker"
+                    )
+                    if mem_ctx:
+                        goal += f"\n\n{mem_ctx}"
                     goal += shared
                 return execute_work(card, goal)
             if card.kind != "review":
@@ -519,19 +566,43 @@ def run_dag_cards(host: Any, args, slots, cwd: Path, cards, *, resume_done: bool
                 explicit_cli = getattr(card, "engine", "")
                 if explicit_cli and explicit_cli in host.PROFILES:
                     cli = explicit_cli
-                elif card.kind in ("assistant-readonly", "summary"):
-                    role = "assistant" if card.kind == "assistant-readonly" else "strategist"
-                    cli = slots.get(role, [host.DEFAULT_SLOTS[role]])[0]
-                elif role_meta:
-                    default_slot = role_meta["default_slot"]
-                    cli = slots.get(default_slot, [host.DEFAULT_SLOTS[default_slot]])[0]
+                    ro_domain = "analysis_review"
                 else:
-                    cli = "codex"
+                    if card.kind in ("assistant-readonly", "summary"):
+                        role = "assistant" if card.kind == "assistant-readonly" else "strategist"
+                        base_cli = slots.get(role, [host.DEFAULT_SLOTS[role]])[0]
+                    elif role_meta:
+                        default_slot = role_meta["default_slot"]
+                        base_cli = slots.get(default_slot, [host.DEFAULT_SLOTS[default_slot]])[0]
+                    else:
+                        base_cli = "codex"
+                    cli = base_cli
+                    ro_domain = "analysis_review"
+                    try:
+                        from nexus_core import cli_health, config_schema, engine_radar
+                        ro_slot = "review" if use_verdict else ("assistant-readonly" if card.kind == "assistant-readonly" else "research")
+                        ro_domain = engine_radar.classify_task_domain(card.goal, kind=card.kind, role_id=role_key)
+                        cooled, _ = cli_health.is_in_cooldown(base_cli, ro_slot)
+                        if config_schema.config_path(cwd).is_file() or cooled:
+                            rec = engine_radar.recommend_engine(
+                                cwd,
+                                ro_slot,
+                                goal=card.goal,
+                                kind=card.kind,
+                                role_id=role_key,
+                                primary=base_cli,
+                            )
+                            ro_domain = rec["domain"]
+                            if rec.get("engine") in host.PROFILES:
+                                cli = rec["engine"]
+                    except Exception:
+                        pass
                 readonly_kwargs = (
                     {"cli": cli}
                     if (explicit_cli or card.kind in ("assistant-readonly", "summary") or role_meta or cli != "codex")
                     else {}
                 )
+                ro_started = time.monotonic()
                 outcome = host._dag_readonly(
                     cwd,
                     card,
@@ -541,6 +612,21 @@ def run_dag_cards(host: Any, args, slots, cwd: Path, cards, *, resume_done: bool
                     cancel,
                     **readonly_kwargs,
                 )
+                try:
+                    from nexus_core import engine_radar
+                    ro_ok = (outcome.get("verdict") == "pass") if use_verdict else True
+                    engine_radar.record_outcome(
+                        cwd,
+                        engine=cli,
+                        slot="review" if use_verdict else "research",
+                        domain=ro_domain,
+                        ok=ro_ok,
+                        first_pass=ro_ok,
+                        elapsed_sec=time.monotonic() - ro_started,
+                        run_id=card.workflow_id or "",
+                    )
+                except Exception:
+                    pass
                 if use_verdict:
                     role_label = role_meta["label"] if role_meta else card.title
                     if outcome.get("verdict") == "pass":

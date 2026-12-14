@@ -3817,6 +3817,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     from nexus_core.dag_workflows import MODES
     p.add_argument("--dag-mode", choices=MODES, default="auto",
                    help="选择 DAG 协作方式；race 只登记候选，worktree 按卡片 write_scope 隔离合入（需 Git）")
+    p.add_argument("--mcp", action="store_true",
+                   help="以本地 MCP（Model Context Protocol）stdio 网关模式启动，对外暴露调度与评测工具")
     p.add_argument("--version", action="version", version=f"nxs {VERSION}")
     args = p.parse_args(argv)
     if args.run_id and not (args.resume or args.stage or args.verify_only
@@ -4709,6 +4711,7 @@ def _continue_run(args, cwd: Path, run: Path, state: dict, start_idx: int,
                     transition_state(run, state, RunPhase.ABORTED, state["last_error"])
                     return finish_run(run, state, "failed", 2, time.monotonic() - t_start)
             transition_state(run, state, RunPhase.RUNNING)
+            stage_t0 = time.monotonic()
             result, text = run_stage(
                 idx, st, cwd, run, user_input, upstream, "",
                 max(0, args.retries), args.auto, interactive, logfp, state,
@@ -4725,6 +4728,23 @@ def _continue_run(args, cwd: Path, run: Path, state: dict, start_idx: int,
             if stage_state and not stage_state.get("cli"):
                 stage_state["cli"] = st["cli"]
                 save_state(run, state)
+            try:
+                from nexus_core import engine_radar
+                used_cli = (stage_state or {}).get("cli") or st.get("cli", "")
+                dom = engine_radar.classify_task_domain(user_input, kind=st.get("key", ""))
+                attempts = int((stage_state or {}).get("attempts") or 1)
+                engine_radar.record_outcome(
+                    cwd,
+                    engine=used_cli,
+                    slot=st.get("key", "worker"),
+                    domain=dom,
+                    ok=(result == "ok"),
+                    first_pass=(result == "ok" and attempts <= 1),
+                    elapsed_sec=time.monotonic() - stage_t0,
+                    run_id=run.name,
+                )
+            except Exception:
+                pass
             if result != "ok":
                 status = "cancelled" if state.get("cancelled") else "failed"
                 if state["phase"] not in (RunPhase.FAILED.value, RunPhase.ABORTED.value):
@@ -4733,6 +4753,11 @@ def _continue_run(args, cwd: Path, run: Path, state: dict, start_idx: int,
                     save_state(run, state)
                 break
             upstream[st["out"]] = text
+            if idx == 0:
+                from nexus_core import taste_memory
+                mem_ctx = taste_memory.build_prompt_context(cwd, user_input, role="strategist")
+                if mem_ctx:
+                    runtime_note = f"{runtime_note}\n\n{mem_ctx}" if runtime_note else mem_ctx
             if idx == 0 and ui is not None and ui.surface_active():
                 contract = parse_architecture(text)
                 if contract:
@@ -4842,6 +4867,36 @@ def _continue_run(args, cwd: Path, run: Path, state: dict, start_idx: int,
             cprint(f"  ✘ 成品快照保存失败：{exc}", RED)
             status = "failed"
             transition_state(run, state, RunPhase.FAILED, state["candidate_error"])
+    if status in SUCCESS_STATUSES and not args.dry_run and not getattr(args, "no_acceptance", False):
+        try:
+            from nexus_core import record_to_test
+            if record_to_test.list_recorded_plans(cwd, limit=1):
+                reg = record_to_test.run_workspace_regression(
+                    cwd,
+                    run_id=run.name,
+                    goal=user_input,
+                )
+                state["recorded_regression"] = reg
+                if reg["total"] > 0:
+                    if reg["failed"] == 0:
+                        cprint(f"  ✔ 录制回归验收通过（{reg['passed']}/{reg['total']}）", GREEN)
+                        if acceptance.get("status") in (None, "skipped"):
+                            verify_text = f"{GREEN}✔ 录制回归通过（{reg['passed']}/{reg['total']}）{RESET}"
+                    else:
+                        first_fail = next((r["failure"] for r in reg["results"] if not r["passed"] and r.get("failure")), "断言未通过")
+                        cprint(f"  ✘ 录制回归验收未通过（{reg['passed']}/{reg['total']}）：{first_fail[:180]}", RED)
+                        verify_text = f"{RED}✘ 录制回归失败（{reg['passed']}/{reg['total']}）{RESET}"
+                        state["last_error"] = f"录制回归验收未通过（{reg['passed']}/{reg['total']}）：{first_fail[:180]}"
+                        status = "failed"
+                        transition_state(run, state, RunPhase.FAILED, state["last_error"])
+        except Exception as exc:
+            cprint(f"  ⚠ 录制回归验收异常（已跳过）：{exc}", YELLOW)
+    if status in SUCCESS_STATUSES and not args.dry_run:
+        try:
+            from nexus_core import taste_memory
+            taste_memory.distill_from_shadow(cwd, run_id=run.name)
+        except Exception:
+            pass
     if status in SUCCESS_STATUSES and not os.environ.get("NXS_KEEP_BASE"):
         if baseline_dir.exists():
             shutil.rmtree(baseline_dir, ignore_errors=True)
@@ -5446,8 +5501,11 @@ def main(argv: list[str] | None = None) -> int:
             print("成品工具支持 fault-drill、web-check、console-check、review、windows-package、nodes、proposal", file=sys.stderr)
             return 2
         return tool_main(arguments[2:])
-    ansi_ok = setup_console()
     args = parse_args(arguments)
+    if getattr(args, "mcp", False):
+        from nexus_core.mcp_gateway import serve_stdio
+        return serve_stdio(Path(args.cwd).resolve(), host=sys.modules[__name__])
+    ansi_ok = setup_console()
     if ui is not None:
         try:
             ui.configure(args.theme, windows_ansi=ansi_ok)

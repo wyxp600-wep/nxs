@@ -2454,6 +2454,142 @@ function changeInspectTab(tab) {
   });
 }
 
+const tasteDialog = get('taste-memory');
+get('taste-close')?.addEventListener('click', () => tasteDialog?.close());
+
+function renderTasteMemories(payload) {
+  const body = get('taste-body');
+  if (!body) return;
+  if (!payload?.ok || !Array.isArray(payload.entries)) {
+    label(get('taste-summary'), payload?.error || '无法读取项目记忆库');
+    body.replaceChildren();
+    return;
+  }
+  const entries = payload.entries;
+  const approvedCount = entries.filter(e => e.status === 'approved').length;
+  const pendingCount = entries.filter(e => e.status === 'pending').length;
+  const addedHint = payload.added ? (' · 新增 ' + payload.added + ' 条待审') : '';
+  label(get('taste-summary'), '共 ' + entries.length + ' 条 · 已启用 ' + approvedCount + ' · 待审核 ' + pendingCount + addedHint);
+
+  if (!entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'taste-meta';
+    empty.textContent = '暂无蒸馏出的品味或防坑记忆。在 ShadowWatcher 捕获人类手改或任务完成后会自动提炼待审规则。';
+    body.replaceChildren(empty);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const item of entries) {
+    const card = document.createElement('section');
+    card.className = 'taste-card';
+    card.dataset.id = item.id;
+
+    const head = document.createElement('div');
+    head.className = 'taste-head';
+    const title = document.createElement('strong');
+    title.className = 'mono';
+    title.textContent = item.id;
+    const badge = document.createElement('span');
+    badge.className = 'taste-badge';
+    badge.dataset.status = item.status;
+    badge.textContent = item.status === 'approved' ? '已启用' : item.status === 'disabled' ? '已停用' : '待审核';
+    head.append(title, badge);
+
+    const rule = document.createElement('p');
+    rule.className = 'taste-rule';
+    rule.textContent = item.rule;
+
+    const meta = document.createElement('p');
+    meta.className = 'taste-meta';
+    const skillNote = item.promotedSkillPath ? (' · Skill: ' + item.promotedSkillPath) : '';
+    meta.textContent = '触发：' + (item.trigger || '通用') + ' · 来源：' + (item.source || 'shadow') + skillNote;
+
+    const actions = document.createElement('div');
+    actions.className = 'taste-actions';
+    const canManage = Boolean(payload.canManage && backend?.setTasteMemoryStatus);
+    if (item.status !== 'approved') {
+      const approveBtn = makeButton('批准启用', 'mag-btn bordered primary-btn');
+      approveBtn.disabled = !canManage;
+      approveBtn.onclick = () => {
+        approveBtn.disabled = true;
+        backend.setTasteMemoryStatus(item.id, 'approved', raw => {
+          let next;
+          try { next = JSON.parse(raw || '{}'); } catch { next = {}; }
+          if (next.ok) {
+            renderTasteMemories({ok: true, added: 0, entries: next.entries || [], canManage: payload.canManage});
+            showToast('已启用记忆 ' + item.id, 'success');
+          } else {
+            approveBtn.disabled = false;
+            showToast(next.error || '更新记忆状态失败');
+          }
+        });
+      };
+      actions.append(approveBtn);
+    }
+    if (item.status === 'approved' && backend?.promoteTasteMemory) {
+      const promoteBtn = makeButton(
+        item.promotedSkillPath ? '同步 Skill' : '晋升为 Skill',
+        'mag-btn bordered'
+      );
+      promoteBtn.disabled = !canManage;
+      promoteBtn.onclick = () => {
+        promoteBtn.disabled = true;
+        backend.promoteTasteMemory(item.id, raw => {
+          let next;
+          try { next = JSON.parse(raw || '{}'); } catch { next = {}; }
+          if (next.ok) {
+            renderTasteMemories({ok: true, added: 0, entries: next.entries || [], canManage: payload.canManage});
+            showToast('已写入正式 Skill：' + (next.skillPath || item.id), 'success');
+          } else {
+            promoteBtn.disabled = false;
+            showToast(next.error || '晋升 Skill 失败');
+          }
+        });
+      };
+      actions.append(promoteBtn);
+    }
+    if (item.status !== 'disabled') {
+      const disableBtn = makeButton('停用', 'mag-btn bordered');
+      disableBtn.disabled = !canManage;
+      disableBtn.onclick = () => {
+        disableBtn.disabled = true;
+        backend.setTasteMemoryStatus(item.id, 'disabled', raw => {
+          let next;
+          try { next = JSON.parse(raw || '{}'); } catch { next = {}; }
+          if (next.ok) {
+            renderTasteMemories({ok: true, added: 0, entries: next.entries || [], canManage: payload.canManage});
+            showToast('已停用记忆 ' + item.id);
+          } else {
+            disableBtn.disabled = false;
+            showToast(next.error || '更新记忆状态失败');
+          }
+        });
+      };
+      actions.append(disableBtn);
+    }
+
+    card.append(head, rule, meta, actions);
+    frag.append(card);
+  }
+  body.replaceChildren(frag);
+}
+
+function showTasteMemories() {
+  if (!tasteDialog || !backend?.tasteMemories) return;
+  const req = store ? store.nextTicket('taste') : 0;
+  label(get('taste-summary'), '正在提炼并加载记忆库…');
+  get('taste-body')?.replaceChildren();
+  if (!tasteDialog.open) tasteDialog.showModal();
+  backend.tasteMemories(raw => {
+    if (store && !store.isLatestTicket('taste', req)) return;
+    let data;
+    try { data = JSON.parse(raw || '{}'); } catch { data = {}; }
+    renderTasteMemories(data);
+  });
+}
+window.__nxsOpenTasteMemories = showTasteMemories;
+
 function toggleCommandPalette(scope) {
   if (engineDialog.open) return;
   if (commandDialog.open) { commandDialog.close(); return; }
@@ -2517,6 +2653,94 @@ function openEngineSettings() {
       updateEngineRoute(row, route);
     }
     label(engineFeedback, '点选即保存');
+  });
+  loadEngineRadar(session);
+}
+
+function renderEngineRadar(data) {
+  const body = get('engine-radar-body');
+  const summary = get('engine-radar-summary');
+  if (!body) return;
+  if (!data?.ok) {
+    if (summary) label(summary, data?.error || '无法加载胜率雷达');
+    body.replaceChildren();
+    return;
+  }
+  const activePolicy = data.policy || 'balanced';
+  const canManage = Boolean(data.canManage && backend?.setRoutingPolicy);
+  for (const btn of document.querySelectorAll('#routing-policy-group .policy-choice')) {
+    pressed(btn, btn.dataset.policy === activePolicy);
+    btn.disabled = !canManage;
+  }
+  if (summary) {
+    label(summary, '近 ' + (data.windowDays || 30) + ' 天 · ' + (data.totalSamples || 0) + ' 次样本');
+  }
+  const domainLabels = new Map((data.domains || []).map(d => [d.id, d.label]));
+  const rows = (data.engines || []).filter(e => e.samples > 0 || e.cooldown || ['codex', 'claude', 'agy'].includes(e.engine));
+  const frag = document.createDocumentFragment();
+  for (const item of rows) {
+    const card = document.createElement('div');
+    card.className = 'radar-engine-row';
+    const top = document.createElement('div');
+    top.className = 'radar-engine-top';
+    const name = document.createElement('strong');
+    name.className = 'mono';
+    name.textContent = item.engine;
+    const stat = document.createElement('span');
+    stat.className = 'mono';
+    stat.textContent = item.samples > 0
+      ? ('胜率 ' + Math.round((item.overallWinRate || 0) * 100) + '% · 均耗 ' + item.avgSeconds + 's · ' + item.samples + ' 次')
+      : '暂无近期样本';
+    const health = document.createElement('span');
+    health.className = 'radar-health' + (item.cooldown ? ' is-cooled' : '');
+    health.textContent = item.cooldown ? ('冷却 ' + item.cooldownRemainingSec + 's') : '健康';
+    top.append(name, stat, health);
+    card.append(top);
+
+    const domKeys = Object.keys(item.domains || {});
+    if (domKeys.length) {
+      const domBar = document.createElement('div');
+      domBar.className = 'radar-domains';
+      for (const dk of domKeys) {
+        const d = item.domains[dk];
+        const pill = document.createElement('span');
+        pill.className = 'radar-domain-pill mono';
+        pill.textContent = (domainLabels.get(dk) || dk) + ' ' + Math.round((d.winRate || 0) * 100) + '% (' + d.score + ')';
+        domBar.append(pill);
+      }
+      card.append(domBar);
+    }
+    frag.append(card);
+  }
+  body.replaceChildren(frag);
+}
+
+function loadEngineRadar(session) {
+  if (!backend?.engineRadar) return;
+  backend.engineRadar(raw => {
+    if (!engineDialog.open || settingsSession !== session) return;
+    let data;
+    try { data = JSON.parse(raw || '{}'); } catch { data = {}; }
+    renderEngineRadar(data);
+  });
+}
+
+for (const btn of document.querySelectorAll('#routing-policy-group .policy-choice')) {
+  btn.addEventListener('click', () => {
+    const policy = btn.dataset.policy;
+    if (!policy || !backend?.setRoutingPolicy) return;
+    const session = settingsSession;
+    backend.setRoutingPolicy(policy, raw => {
+      if (!engineDialog.open || settingsSession !== session) return;
+      let res;
+      try { res = JSON.parse(raw || '{}'); } catch { res = {}; }
+      if (res.ok && res.radar) {
+        renderEngineRadar(res.radar);
+        label(engineFeedback, '已切换路由策略：' + btn.textContent);
+      } else {
+        label(engineFeedback, res.error || '切换路由策略失败');
+      }
+    });
   });
 }
 

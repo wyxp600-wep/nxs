@@ -386,6 +386,17 @@
     <div id="race-score-body" class="thin-scroll" tabindex="0"></div>
   </dialog>
 
+  <dialog id="taste-memory" class="floating-glass drawer-dialog" aria-labelledby="taste-title">
+    <header class="inspect-header">
+      <div class="drawer-title-group">
+        <h2 id="taste-title">项目品味与防坑记忆库</h2>
+        <div id="taste-summary" role="status"></div>
+      </div>
+      <button class="mag-btn bordered icon" id="taste-close" aria-label="关闭记忆库" type="button">×</button>
+    </header>
+    <div id="taste-body" class="thin-scroll" tabindex="0"></div>
+  </dialog>
+
   <dialog id="inspector" class="floating-glass drawer-dialog" aria-labelledby="inspect-title">
     <div class="inspect-header">
       <div class="drawer-title-group">
@@ -441,6 +452,20 @@
       <input id="allow-uncontained-toggle" type="checkbox">
     </label>
     <div id="engine-routes"></div>
+    <section id="engine-radar-panel" class="engine-radar-panel" aria-label="三引擎性价比与胜率雷达">
+      <div class="engine-radar-head">
+        <div class="drawer-title-group">
+          <h3>自适应路由与胜率雷达</h3>
+          <span id="engine-radar-summary" class="drawer-subtitle">按任务域统计胜率、耗时与健康冷却</span>
+        </div>
+        <div id="routing-policy-group" class="routing-policy-group" role="group" aria-label="路由策略">
+          <button type="button" class="mag-btn policy-choice" data-policy="fixed" aria-pressed="false">固定槽位</button>
+          <button type="button" class="mag-btn policy-choice" data-policy="balanced" aria-pressed="true">智能均衡</button>
+          <button type="button" class="mag-btn policy-choice" data-policy="economy" aria-pressed="false">省钱优先</button>
+        </div>
+      </div>
+      <div id="engine-radar-body" class="engine-radar-body"></div>
+    </section>
     <footer class="engine-settings-footer">
       <span id="engine-settings-feedback" role="status" aria-live="polite">点选即保存</span>
       <span id="engine-settings-running" hidden>已启动的阶段继续使用原引擎</span>

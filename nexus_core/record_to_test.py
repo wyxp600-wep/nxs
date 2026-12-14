@@ -199,6 +199,193 @@ def save_recorded_plan(
     return dest
 
 
+def list_recorded_plans(project_root: Path | str, *, limit: int = 3) -> list[Path]:
+    """Return newest valid recorded Playwright plans under <project>/.nexus/product/recordings/."""
+    root = Path(project_root).resolve()
+    rec_dir = root / ".nexus" / "product" / "recordings"
+    if not rec_dir.is_dir() or limit <= 0:
+        return []
+    candidates: list[tuple[int, str, Path]] = []
+    for path in rec_dir.glob("plan-*.json"):
+        try:
+            stat = path.stat()
+            if stat.st_size <= 0 or stat.st_size > 1024 * 1024:
+                continue
+            candidates.append((stat.st_mtime_ns, path.name, path))
+        except OSError:
+            continue
+    candidates.sort(reverse=True)
+    valid: list[Path] = []
+    for _, _, path in candidates:
+        try:
+            web_validation._plan(path)
+            valid.append(path)
+            if len(valid) >= limit:
+                break
+        except (OSError, ValueError):
+            continue
+    return valid
+
+
+def _execute_plan_file(root: Path, build_id: str, plan_path: Path, dest_dir: Path) -> dict[str, Any]:
+    plan_task = ""
+    actions_count = 0
+    try:
+        raw_plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+        plan_task = str(raw_plan.get("task") or "")
+        actions_count = len(raw_plan.get("actions") or [])
+    except (OSError, ValueError):
+        pass
+
+    try:
+        rel_plan = plan_path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        rel_plan = str(plan_path)
+
+    try:
+        evidence_dir = web_validation.run(root, build_id, plan_path, dest_dir)
+        measurements_file = evidence_dir / "measurements.json"
+        measurements = json.loads(measurements_file.read_text(encoding="utf-8")) if measurements_file.is_file() else {}
+        failure = str(measurements.get("failure") or "")
+        runs = measurements.get("runs") if isinstance(measurements.get("runs"), list) else []
+        passed = (not failure) and len(runs) > 0
+        return {
+            "passed": passed,
+            "failure": failure,
+            "planPath": rel_plan,
+            "evidenceDir": str(evidence_dir),
+            "actionsCount": actions_count,
+            "runs": len(runs),
+            "task": plan_task,
+        }
+    except Exception as exc:
+        return {
+            "passed": False,
+            "failure": str(exc)[:400],
+            "planPath": rel_plan,
+            "evidenceDir": "",
+            "actionsCount": actions_count,
+            "runs": 0,
+            "task": plan_task,
+        }
+
+
+def run_recorded_regression(
+    project_root: Path | str,
+    build_id: str,
+    *,
+    max_plans: int = 3,
+    destination: Path | None = None,
+) -> dict[str, Any]:
+    """Execute saved recorded Playwright plans against build_id and return aggregated pass/fail summary."""
+    root = Path(project_root).resolve()
+    plans = list_recorded_plans(root, limit=max_plans)
+    if not plans:
+        return {
+            "ok": True,
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "passRate": None,
+            "results": [],
+        }
+
+    dest_dir = Path(destination).resolve() if destination is not None else Path(tempfile.mkdtemp(prefix="nxs-rec-reg-"))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    results = [_execute_plan_file(root, build_id, p, dest_dir) for p in plans]
+    passed_count = sum(1 for r in results if r["passed"])
+    failed_count = len(results) - passed_count
+    return {
+        "ok": True,
+        "total": len(results),
+        "passed": passed_count,
+        "failed": failed_count,
+        "passRate": round(passed_count / len(results), 3) if results else None,
+        "results": results,
+    }
+
+
+def run_workspace_regression(
+    project_root: Path | str,
+    *,
+    build_id: str = "",
+    run_id: str = "",
+    goal: str = "",
+    max_plans: int = 3,
+    destination: Path | None = None,
+) -> dict[str, Any]:
+    """Run saved recorded plans against workspace preview output (or latest build) for 3-stage regression."""
+    root = Path(project_root).resolve()
+    if not list_recorded_plans(root, limit=max_plans):
+        return {
+            "ok": True,
+            "buildId": build_id,
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "passRate": None,
+            "results": [],
+        }
+
+    target_build_id = str(build_id or "").strip()
+    if not target_build_id:
+        from nexus_core.product import Product
+
+        prod = Product(root)
+        bp = prod.blueprint()
+        rev = bp["revision"] if bp else None
+        stable = prod.stable_id()
+        parents = (stable,) if stable else ()
+        preview_dir = root / "nxs-preview"
+        preview_file = root / "nxs-preview.html"
+        label = (goal or "三棒回归验收候选").strip()[:160]
+        if preview_dir.is_dir() and (preview_dir / "index.html").is_file():
+            built = prod.create_bundle(
+                preview_dir,
+                label,
+                entry="index.html",
+                kind="candidate",
+                parents=parents,
+                revision=rev,
+                run_id=run_id or None,
+            )
+            target_build_id = built.id
+        elif preview_file.is_file():
+            built = prod.create_build(
+                preview_file.read_bytes(),
+                label,
+                kind="candidate",
+                parents=parents,
+                revision=rev,
+                run_id=run_id or None,
+            )
+            target_build_id = built.id
+        else:
+            builds = prod.builds()
+            if builds:
+                target_build_id = builds[0].id
+
+    if not target_build_id:
+        return {
+            "ok": True,
+            "buildId": "",
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "passRate": None,
+            "results": [],
+        }
+
+    summary = run_recorded_regression(
+        root,
+        target_build_id,
+        max_plans=max_plans,
+        destination=destination,
+    )
+    summary["buildId"] = target_build_id
+    return summary
+
+
 def run_recorded_plan(
     project_root: Path | str,
     build_id: str,

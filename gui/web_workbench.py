@@ -619,6 +619,75 @@ else if((d.event==='input'||d.event==='change')&&d.selector){let target=null;try
         except (OSError, ValueError, DatabaseError, TypeError, AttributeError) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
+    @pyqtSlot(result=str)
+    def tasteMemories(self):
+        """Distill pending rules from shadow diffs and return all taste/pitfall memories."""
+        if self.demo:
+            return json.dumps({
+                "ok": True,
+                "added": 0,
+                "entries": [
+                    {
+                        "id": "taste-demo-1",
+                        "rule": "修改画布样式时保持亚光内容层与低对比细线分隔",
+                        "trigger": "修改或审校 gui/web/workbench.css 时",
+                        "files": ["gui/web/workbench.css"],
+                        "status": "approved",
+                        "source": "demo",
+                    }
+                ],
+            }, ensure_ascii=False)
+        from nexus_core import taste_memory
+
+        try:
+            res = taste_memory.distill_from_shadow(self.window.cwd)
+            return json.dumps({
+                "ok": True,
+                "added": res["added"],
+                "entries": res["entries"],
+                "canManage": bool(self.window.cwd == self.window.engine_cwd),
+            }, ensure_ascii=False)
+        except (OSError, ValueError, DatabaseError, TypeError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+    @pyqtSlot(str, str, result=str)
+    def setTasteMemoryStatus(self, memory_id, status):
+        """Approve or disable a taste/pitfall memory entry."""
+        if not memory_id:
+            return json.dumps({"ok": False, "error": "缺少记忆编号"}, ensure_ascii=False)
+        if self.demo:
+            return json.dumps({"ok": False, "error": "演示模式不支持修改记忆库"}, ensure_ascii=False)
+        if self.window.cwd != self.window.engine_cwd:
+            return json.dumps({"ok": False, "error": "查看模式禁止修改记忆库"}, ensure_ascii=False)
+        from nexus_core import taste_memory
+
+        try:
+            entry = taste_memory.set_entry_status(self.window.cwd, memory_id, status)
+            return json.dumps({
+                "ok": True,
+                "entry": entry,
+                "entries": taste_memory.load_entries(self.window.cwd),
+            }, ensure_ascii=False)
+        except (OSError, KeyError, ValueError, DatabaseError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+    @pyqtSlot(str, result=str)
+    def promoteTasteMemory(self, memory_id):
+        """Promote an approved taste memory entry into .agents/skills/ and update .agents/INDEX.md."""
+        if not memory_id:
+            return json.dumps({"ok": False, "error": "缺少记忆编号"}, ensure_ascii=False)
+        if self.demo:
+            return json.dumps({"ok": False, "error": "演示模式不支持晋升技能"}, ensure_ascii=False)
+        if self.window.cwd != self.window.engine_cwd:
+            return json.dumps({"ok": False, "error": "查看模式禁止晋升技能"}, ensure_ascii=False)
+        from nexus_core import taste_memory
+
+        try:
+            res = taste_memory.promote_to_skill(self.window.cwd, memory_id)
+            return json.dumps(res, ensure_ascii=False)
+        except (OSError, KeyError, ValueError, DatabaseError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
     @pyqtSlot(str, str, result=str)
     def compileRecordedTest(self, build_id, payload_json):
         """Compile recorded frontend events into a validated web_validation Playwright plan."""
@@ -1856,6 +1925,82 @@ else if((d.event==='input'||d.event==='change')&&d.selector){let target=null;try
         error = self.window.set_allow_uncontained_worker(bool(enabled))
         self.publish()
         return json.dumps({"error": error, "routes": self.window.engine_routes()}, ensure_ascii=False)
+
+    @pyqtSlot(result=str)
+    def engineRadar(self):
+        """On-demand three-engine win-rate & cost-efficiency radar snapshot (never pushed in state delta)."""
+        from nexus_core import engine_radar
+
+        if self.demo:
+            return json.dumps({
+                "ok": True,
+                "policy": "balanced",
+                "policies": ["fixed", "balanced", "economy"],
+                "domains": [{"id": d, "label": engine_radar.DOMAIN_LABELS[d]} for d in engine_radar.DOMAINS],
+                "windowDays": 30,
+                "totalSamples": 18,
+                "canManage": False,
+                "engines": [
+                    {
+                        "engine": "codex",
+                        "samples": 8,
+                        "overallWinRate": 0.875,
+                        "avgSeconds": 19.4,
+                        "cooldown": False,
+                        "cooldownRemainingSec": 0,
+                        "domains": {
+                            "code_refactor": {"score": 84.2, "winRate": 0.9, "avgSeconds": 22.0, "samples": 5},
+                            "ops_build": {"score": 88.0, "winRate": 0.85, "avgSeconds": 15.0, "samples": 3},
+                        },
+                    },
+                    {
+                        "engine": "claude",
+                        "samples": 6,
+                        "overallWinRate": 0.833,
+                        "avgSeconds": 24.0,
+                        "cooldown": False,
+                        "cooldownRemainingSec": 0,
+                        "domains": {
+                            "analysis_review": {"score": 82.5, "winRate": 0.86, "avgSeconds": 21.0, "samples": 4},
+                            "ui_visual": {"score": 80.1, "winRate": 0.80, "avgSeconds": 28.0, "samples": 2},
+                        },
+                    },
+                    {
+                        "engine": "agy",
+                        "samples": 4,
+                        "overallWinRate": 0.78,
+                        "avgSeconds": 14.5,
+                        "cooldown": False,
+                        "cooldownRemainingSec": 0,
+                        "domains": {
+                            "ui_visual": {"score": 83.4, "winRate": 0.82, "avgSeconds": 14.5, "samples": 4},
+                        },
+                    },
+                ],
+            }, ensure_ascii=False)
+        try:
+            snap = engine_radar.radar_snapshot(self.window.cwd)
+            snap["canManage"] = bool(self.window.cwd == self.window.engine_cwd)
+            return json.dumps(snap, ensure_ascii=False)
+        except (OSError, ValueError, TypeError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+    @pyqtSlot(str, result=str)
+    def setRoutingPolicy(self, policy):
+        """Update per-project adaptive routing policy (fixed | balanced | economy)."""
+        if self.demo:
+            return json.dumps({"ok": False, "error": "演示模式不支持修改路由策略"}, ensure_ascii=False)
+        if self.window.cwd != self.window.engine_cwd:
+            return json.dumps({"ok": False, "error": "查看模式禁止修改路由策略"}, ensure_ascii=False)
+        from nexus_core import config_schema, engine_radar
+
+        try:
+            saved = config_schema.set_routing_policy(self.window.cwd, policy)
+            snap = engine_radar.radar_snapshot(self.window.cwd)
+            snap["canManage"] = True
+            return json.dumps({"ok": True, "policy": saved, "radar": snap}, ensure_ascii=False)
+        except (OSError, ValueError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
     @pyqtSlot(str, result=str)
     def commands(self, scope):
